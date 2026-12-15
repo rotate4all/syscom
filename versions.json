@@ -8,6 +8,6 @@
   },
   "librehardwaremonitor": "0.9.6",
   "pawnio": "latest",
-  "windowsServices": "10.0.16",
+  "windowsServices": "10.0.15",
   "innosetup": "7.1.1"
 }
