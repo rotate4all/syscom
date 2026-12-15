@@ -8,6 +8,18 @@ Versions up to 0.16.2 were not tagged one by one: they all shipped in the first 
 version number counts the 16 feature requests and 2 fixes since the first run. 0.17.0 is the first version published
 as a GitHub release, and installed PCs update to it from there.
 
+## [0.19.2] - 2026-12-15
+
+### Fixed
+- **Brought .NET up to the December 2026 security update (10.0.16).** Windows service hosting
+  (Microsoft.Extensions.Hosting.WindowsServices), which runs SYSCOM as a Windows service, goes from 10.0.15 to 10.0.16,
+  and the setup and full package now carry the .NET 10.0.16 runtime. Microsoft's December update fixes security
+  issues in .NET and ASP.NET Core, which serves the dashboard (denial of service, information disclosure, elevation
+  of privilege). The weekly dependency check had flagged the old version.
+- The update of SYSCOM itself brings the new service hosting library. The bundled .NET runtime is a separate
+  component: on an installed PC, **Update all** in the tray app installs it (or set **Install updates automatically**
+  to **Every component**).
+
 ## [0.19.1] - 2026-11-23
 
 ### Fixed
