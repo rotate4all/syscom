@@ -98,6 +98,6 @@ jobs:
           for _ in 1 2 3 4 5 6; do
             sleep 5
             for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$sha&status=action_required" --jq '.workflow_runs[].id'); do
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$run" --silent && echo "Removed run $run, waiting for approval."
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$run" --silent && echo "Removed run $run (it was waiting for approval)."
             done
           done

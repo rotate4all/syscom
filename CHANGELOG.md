@@ -8,16 +8,6 @@ Versions up to 0.16.2 were not tagged one by one: they all shipped in the first 
 version number counts the 16 feature requests and 2 fixes since the first run. 0.17.0 is the first version published
 as a GitHub release, and installed PCs update to it from there.
 
-## [0.19.3] - 2026-12-15
-
-### Changed
-- **Updated Windows service hosting from 10.0.15 to 10.0.16.** It's the library that runs SYSCOM as a Windows
-  service (Microsoft.Extensions.Hosting.WindowsServices), and it comes out with every .NET 10.0 update. The setup
-  and full package carry that update's .NET runtime (10.0.16). On an installed PC the runtime is a separate
-  component: **Update all** in the tray app installs it (or set **Install updates automatically** to
-  **Every component**).
-- The weekly dependency check found the newer release and opened this update.
-
 ## [0.19.2] - 2026-12-15
 
 ### Fixed
