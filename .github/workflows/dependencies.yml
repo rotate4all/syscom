@@ -1,7 +1,11 @@
 name: Dependencies
 
-# Fails when a component pinned in versions.json is behind its latest stable release or out of support, so an
-# outdated build never goes unnoticed. Runs on every change and weekly (a failed scheduled run emails the owner).
+# Compares the components pinned in versions.json with their latest stable releases (build/dependencies.ps1).
+# On a pull request a pin that is behind fails the check, so an outdated build never goes unnoticed. The weekly run
+# (and a manual run or a push to main) opens a pull request that bumps them instead: versions.json, the patch version
+# and a CHANGELOG section, with CI started on it, so an update only has to be merged; merging it publishes the
+# release (release.yml). A run fails when something can't be bumped by itself (the .NET channel out of support) or
+# the pull request can't be opened, and a failed scheduled run emails the owner.
 on:
   push:
     branches: [main]
@@ -16,44 +20,84 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      bumps: ${{ steps.check.outputs.bumps }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Compare versions.json with the latest releases
+        id: check
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+        run: ./build/dependencies.ps1 -FailOnBumps:$${{ github.event_name == 'pull_request' }}
+
+  bump:
+    needs: check
+    if: needs.check.outputs.bumps != '0' && github.event_name != 'pull_request' && !startsWith(github.ref_name, 'dependency-updates/')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: dependency-updates-${{ github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: write       # push the bump branch
+      pull-requests: write  # open or update the pull request and assign it
+      actions: write        # start CI on it (see below)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE: ${{ github.ref_name }}
+      BRANCH: dependency-updates/${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Bump what is behind
+        id: bump
+        shell: pwsh
+        run: ./build/dependencies.ps1 -Apply -BodyFile "$env:RUNNER_TEMP/body.md"
+
+      - name: Open or update the pull request
+        env:
+          TITLE: ${{ steps.bump.outputs.title }}
         run: |
-          $pinned = Get-Content versions.json -Raw | ConvertFrom-Json
-          $problems = @()
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$BRANCH"
+          git commit -qam "$TITLE" -m 'Opened by the Dependencies workflow (.github/workflows/dependencies.yml).'
 
-          function Latest-NuGet([string]$id, [string]$prefix = '') {
-            $all = (Invoke-RestMethod "https://api.nuget.org/v3-flatcontainer/$($id.ToLower())/index.json").versions
-            @($all | Where-Object { $_ -notmatch '-' -and $_.StartsWith($prefix) })[-1]
-          }
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:$BRANCH&base=$BASE&state=open" --jq '.[0].number // empty')
+          if [ -n "$pr" ] && git fetch -q --depth=2 origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" &&
+             [ "$(git rev-parse "origin/$BRANCH^")" = "$(git rev-parse HEAD^)" ] &&
+             git diff --quiet "origin/$BRANCH" HEAD -- versions.json; then
+            echo "Pull request #$pr already has these updates." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
-          $lhm = Latest-NuGet 'LibreHardwareMonitorLib'
-          if ($pinned.librehardwaremonitor -ne $lhm) { $problems += "LibreHardwareMonitorLib: versions.json pins $($pinned.librehardwaremonitor), latest is $lhm" }
+          git push -q --force origin "HEAD:refs/heads/$BRANCH"
+          if [ -n "$pr" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr" -f title="$TITLE" -F body=@"$RUNNER_TEMP/body.md" --silent
+          else
+            if ! pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$TITLE" -f head="$BRANCH" -f base="$BASE" -F body=@"$RUNNER_TEMP/body.md" --jq .number); then
+              echo "::error::Couldn't open the pull request for $BRANCH. In Settings > Actions > General > Workflow permissions, tick 'Allow GitHub Actions to create and approve pull requests'."
+              exit 1
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/issues/$pr/assignees" -f "assignees[]=$GITHUB_REPOSITORY_OWNER" --silent ||
+              echo "::warning::Couldn't assign the pull request to $GITHUB_REPOSITORY_OWNER."
+          fi
 
-          $channel = $pinned.dotnet.channel
-          $hosting = Latest-NuGet 'Microsoft.Extensions.Hosting.WindowsServices' "$($channel.Split('.')[0])."
-          if ($pinned.windowsServices -ne $hosting) { $problems += "Microsoft.Extensions.Hosting.WindowsServices: versions.json pins $($pinned.windowsServices), latest is $hosting" }
+          # A pull request opened with the workflow's token doesn't start workflows (GitHub's rule against loops), but
+          # a workflow_dispatch does, and its checks show on the pull request because they run on the same commit.
+          for workflow in ci.yml dependencies.yml; do
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/dispatches" -f ref="$BRANCH" --silent
+          done
+          echo "Pull request: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$pr ($TITLE)" | tee -a "$GITHUB_STEP_SUMMARY"
 
-          $index = (Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json').'releases-index'
-          $ours = $index | Where-Object { $_.'channel-version' -eq $channel }
-          if (-not $ours) { $problems += ".NET $channel is not a known release channel" }
-          elseif ($ours.'support-phase' -eq 'eol') { $problems += ".NET $channel is out of support" }
-          $newerLts = $index | Where-Object { $_.'release-type' -eq 'lts' -and $_.'support-phase' -eq 'active' -and [version]$_.'channel-version' -gt [version]$channel } | Select-Object -First 1
-          if ($newerLts) { Write-Output "::warning::.NET $($newerLts.'channel-version') LTS is out; SYSCOM is on $channel ($($ours.'support-phase'))." }
-
-          # Inno Setup (builds SYSCOM-Setup.exe): its GitHub releases are tagged is-x_y_z.
-          $headers = @{ 'User-Agent' = 'SYSCOM-ci' }
-          if ($env:GH_TOKEN) { $headers.Authorization = "Bearer $env:GH_TOKEN" }
-          $inno = (Invoke-RestMethod 'https://api.github.com/repos/jrsoftware/issrc/releases/latest' -Headers $headers).tag_name -replace '^is-', '' -replace '_', '.'
-          if ($pinned.innosetup -ne $inno) { $problems += "Inno Setup: versions.json pins $($pinned.innosetup), latest is $inno" }
-
-          Write-Output "LibreHardwareMonitorLib $lhm · Windows service hosting $hosting · .NET $channel ($($ours.'support-phase')) · PawnIO: $($pinned.pawnio) · Inno Setup $inno"
-          if ($problems) {
-            $problems | ForEach-Object { Write-Output "::error::$_" }
-            exit 1
-          }
+          # GitHub also queues the pull request's own runs, held until a maintainer approves them because the workflow
+          # opened it. They would only repeat the runs started above, so they're removed rather than left waiting.
+          sha=$(git rev-parse HEAD)
+          for _ in 1 2 3 4 5 6; do
+            sleep 5
+            for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$sha&status=action_required" --jq '.workflow_runs[].id'); do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$run" --silent && echo "Removed run $run (it was waiting for approval)."
+            done
+          done

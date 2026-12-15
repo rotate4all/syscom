@@ -105,7 +105,7 @@ Produces `dist\SYSCOM-Setup-<ver>.exe` (the setup), `dist\SYSCOM-<ver>-win-x64.z
 The setup is compiled with [Inno Setup](https://jrsoftware.org/isinfo.php), pinned in `versions.json`
 (`"innosetup"`). `build\get-innosetup.ps1` uses an installed copy of exactly that version, or downloads the official
 installer from Inno Setup's GitHub releases, checks its SHA-256 and installs it for the current user into
-`dist\cache`. The Dependencies workflow flags newer Inno Setup releases. To build the setup by hand from a staged
+`dist\cache`. The Dependencies workflow opens a pull request for each new Inno Setup release. To build the setup by hand from a staged
 package folder:
 
 ```powershell

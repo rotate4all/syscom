@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:   # the Dependencies workflow starts CI on the pull requests it opens
 
 permissions:
   contents: read

@@ -123,6 +123,27 @@ and verifies the runtime and PawnIO, and writes to `dist\`:
 
 A manual run of the workflow (Actions → Release → Run workflow) only builds the package and keeps it as an artifact.
 
+## Dependency updates
+
+The **Dependencies** workflow (`.github/workflows/dependencies.yml`, using `build/dependencies.ps1`) compares the
+exact pins in `versions.json` with their latest stable releases: LibreHardwareMonitorLib, Windows service hosting
+(newest in the .NET channel's major version, so it follows every monthly .NET update) and Inno Setup. The .NET runtime
+and PawnIO are pinned as `latest` and resolved when the package is built.
+
+- **Every Monday** (and on a manual run or a push to `main`) it opens a pull request when something is behind, on the
+  branch `dependency-updates/main`: the new pins, the next patch version and its `CHANGELOG.md` section. It starts CI
+  on it too, since a pull request opened by a workflow doesn't start workflows by itself. Merging it releases the
+  version as above. If more updates come out before that, the same pull request is updated.
+- **On a pull request** a pin that is behind fails the check, so nothing is built on an outdated component unnoticed.
+- It fails, and a failed scheduled run emails the owner, when the .NET channel is out of support (that takes a code
+  change) or when the pull request can't be opened. The repository must allow it: Settings → Actions → General →
+  Workflow permissions → **Allow GitHub Actions to create and approve pull requests**.
+
+To see what is behind without changing anything: `pwsh build/dependencies.ps1`. With `-Apply` it makes the same
+changes as the pull request.
+
+CI actions aren't pinned in `versions.json`: Dependabot opens their pull requests (`.github/dependabot.yml`).
+
 Installed copies read `https://github.com/rotate4all/syscom/releases/latest/download/feed.json`. Change
 `UpdateFeedUrl` in `%ProgramData%\SYSCOM\config.json` to host releases elsewhere. Note that `releases/latest`
 download links only work while the repository is **public**. For a private repository, host `feed.json` and the
